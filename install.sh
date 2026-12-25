@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -220,23 +221,35 @@ sudo install -d \
     -g plasmalogin \
     "$PLM_CONFIG_DIR"
 
+# Breeze Darkを設定
 sudo -u plasmalogin kwriteconfig6 \
     --file "$PLM_CONFIG_DIR/kdeglobals" \
     --group General \
     --key ColorScheme \
     BreezeDark
 
+# ウィジェットスタイル
 sudo -u plasmalogin kwriteconfig6 \
     --file "$PLM_CONFIG_DIR/kdeglobals" \
     --group KDE \
     --key widgetStyle \
     Breeze
 
+# アイコンテーマ
 sudo -u plasmalogin kwriteconfig6 \
     --file "$PLM_CONFIG_DIR/kdeglobals" \
     --group Icons \
     --key Theme \
     breeze
+
+# BreezeDarkが正しく書き込まれたか確認
+if ! sudo grep -q '^ColorScheme=BreezeDark$' \
+    "$PLM_CONFIG_DIR/kdeglobals"; then
+    echo "PLMのダークモード設定に失敗しました。"
+    exit 1
+fi
+
+echo "PLM ColorScheme: BreezeDark"
 
 # ==========================================
 # KDE 初回ログイン設定
