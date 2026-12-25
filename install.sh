@@ -2,8 +2,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Arch Linux minimal KDE Plasma setup
-# Run as a normal user. Do not run as root.
+# Arch Linux KDE Plasma setup
+# Run as a normal user, not root.
 
 if [[ $EUID -eq 0 ]]; then
     echo "通常ユーザーで実行してください。"
@@ -22,10 +22,10 @@ for cmd in sudo pacman git; do
     }
 done
 
-# Obtain sudo authentication once.
 sudo -v
 
-# Keep sudo authentication alive.
+BUILD_DIR=""
+
 (
     while true; do
         sudo -n true
@@ -33,8 +33,6 @@ sudo -v
     done
 ) &
 SUDO_KEEPALIVE_PID=$!
-
-BUILD_DIR=""
 
 cleanup() {
     if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
@@ -47,7 +45,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --------------------------------------------------
-# 1. Install basic packages and KDE Plasma.
+# 1. Update system and install packages.
 # --------------------------------------------------
 
 sudo pacman -Syu --needed --noconfirm \
@@ -102,7 +100,7 @@ sudo locale-gen
 sudo localectl set-locale LANG=ja_JP.UTF-8
 
 # --------------------------------------------------
-# 3. Enable system services.
+# 3. Enable services.
 # --------------------------------------------------
 
 sudo systemctl enable NetworkManager.service
@@ -118,30 +116,52 @@ sudo flatpak remote-add --if-not-exists \
     flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --------------------------------------------------
-# 5. Build and install yay.
+# 5. Install yay if it is not installed.
 # --------------------------------------------------
 
-BUILD_DIR="$(mktemp -d)"
+if ! command -v yay >/dev/null 2>&1; then
+    BUILD_DIR="$(mktemp -d)"
 
-git clone https://aur.archlinux.org/yay.git \
-    "$BUILD_DIR/yay"
+    git clone https://aur.archlinux.org/yay.git \
+        "$BUILD_DIR/yay"
 
-(
-    cd "$BUILD_DIR/yay"
-    makepkg -si --noconfirm
-)
+    (
+        cd "$BUILD_DIR/yay"
+        makepkg -si --noconfirm
+    )
+
+    rm -rf -- "$BUILD_DIR"
+    BUILD_DIR=""
+fi
 
 # --------------------------------------------------
-# 6. Install Helium Browser from AUR.
+# 6. Install Helium Browser.
 # --------------------------------------------------
 
 yay -S --needed --noconfirm helium-browser-bin
+
+# Find the installed Helium desktop entry.
+HELIUM_DESKTOP="$(
+    find /usr/share/applications \
+        -maxdepth 1 \
+        -type f \
+        -iname '*helium*.desktop' \
+        -printf '%f\n' |
+        head -n 1
+)"
+
+if [[ -z "$HELIUM_DESKTOP" ]]; then
+    echo "Heliumのdesktopファイルが見つかりません。"
+    exit 1
+fi
 
 # --------------------------------------------------
 # 7. Configure Fcitx5 environment.
 # --------------------------------------------------
 
-sudo tee /etc/environment.d/fcitx5.conf >/dev/null <<'EOF'
+mkdir -p "$HOME/.config/environment.d"
+
+cat > "$HOME/.config/environment.d/fcitx5.conf" <<'EOF'
 GTK_IM_MODULE=fcitx
 QT_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
@@ -183,13 +203,13 @@ X-KDE-autostart-phase=1
 EOF
 
 # --------------------------------------------------
-# 9. Create Plasma panel layout script.
+# 9. Create Plasma panel layout.
 # --------------------------------------------------
 
 sudo install -d /usr/local/share/arch-kde-setup
 sudo install -d /usr/local/bin
 
-sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<'EOF'
+sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<EOF
 // Remove existing panels.
 for (const id of panelIds) {
     const p = panelById(id);
@@ -198,7 +218,7 @@ for (const id of panelIds) {
     }
 }
 
-// Left panel: application launcher.
+// Left: application launcher.
 var left = new Panel;
 left.location = "bottom";
 left.lengthMode = "fit";
@@ -207,7 +227,7 @@ left.height = 48;
 left.addWidget("org.kde.plasma.kickoff");
 left.locked = true;
 
-// Center panel: pinned applications.
+// Center: pinned applications.
 var center = new Panel;
 center.location = "bottom";
 center.lengthMode = "fit";
@@ -221,13 +241,13 @@ tasks.writeConfig(
     [
         "applications:org.kde.dolphin.desktop",
         "applications:org.kde.konsole.desktop",
-        "applications:helium-browser.desktop"
+        "applications:${HELIUM_DESKTOP}"
     ].join(";")
 );
 
 center.locked = true;
 
-// Right panel: system tray and clock.
+// Right: system tray and clock.
 var right = new Panel;
 right.location = "bottom";
 right.lengthMode = "fit";
@@ -239,7 +259,7 @@ right.locked = true;
 EOF
 
 # --------------------------------------------------
-# 10. Create first-login configuration command.
+# 10. First-login configuration.
 # --------------------------------------------------
 
 sudo tee /usr/local/bin/arch-kde-first-login >/dev/null <<'EOF'
@@ -289,10 +309,13 @@ EOF
 xdg-user-dirs-update
 
 # --------------------------------------------------
-# 12. Remove temporary build files.
+# 12. Remove temporary files.
 # --------------------------------------------------
 
-rm -rf -- "$BUILD_DIR"
+if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
+    rm -rf -- "$BUILD_DIR"
+fi
+
 BUILD_DIR=""
 
 # --------------------------------------------------
