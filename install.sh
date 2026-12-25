@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # ==========================================
-# Arch Linux KDE Plasma Setup
+# 64pzLinux - Arch KDE Setup
 # ==========================================
 
 if [[ $EUID -eq 0 ]]; then
@@ -96,7 +96,7 @@ sudo systemctl enable plasmalogin.service
 sudo systemctl set-default graphical.target
 
 # ==========================================
-# Flatpak / Flathub
+# Flathub
 # ==========================================
 
 echo "Flathubを設定しています..."
@@ -105,7 +105,7 @@ sudo flatpak remote-add --if-not-exists flathub \
     https://flathub.org/repo/flathub.flatpakrepo
 
 # ==========================================
-# AUR Helper: yay
+# yay
 # ==========================================
 
 echo "yayをインストールしています..."
@@ -136,7 +136,7 @@ yay -S --needed --noconfirm helium-browser-bin
 # アプリケーションメニュー非表示設定
 # ==========================================
 
-echo "不要なアプリケーションをメニューから非表示にしています..."
+echo "不要なアプリケーションを非表示にしています..."
 
 mkdir -p "$HOME/.local/share/applications"
 
@@ -149,8 +149,6 @@ HIDE_APPS=(
     "qv4l2.desktop"
     "qvidcap.desktop"
     "designer.desktop"
-    "vkCube.desktop"
-    "vkCubepp.desktop"
     "kbd-layout-viewer5.desktop"
     "org.kde.kinfocenter.desktop"
     "org.kde.kmenuedit.desktop"
@@ -170,6 +168,23 @@ EOF
     fi
 done
 
+# Vulkan Cubeは実際のファイル名を検索して非表示化
+while IFS= read -r -d '' file; do
+    name="$(basename "$file")"
+
+    cat > "$HOME/.local/share/applications/$name" <<'EOF'
+[Desktop Entry]
+Type=Application
+NoDisplay=true
+EOF
+
+    echo "Vulkan非表示設定: $name"
+done < <(
+    find /usr/share/applications \
+        -maxdepth 1 -type f \
+        -iname '*vkcube*.desktop' -print0
+)
+
 kbuildsycoca6 --noincremental
 
 # ==========================================
@@ -181,7 +196,8 @@ echo "Fcitx5を設定しています..."
 mkdir -p "$HOME/.config"
 
 kwriteconfig6 --file "$HOME/.config/kwinrc" \
-    --group Wayland --key InputMethod \
+    --group Wayland \
+    --key InputMethod \
     /usr/share/applications/fcitx5-wayland-launcher.desktop
 
 mkdir -p "$HOME/.config/autostart"
@@ -192,40 +208,179 @@ Hidden=true
 EOF
 
 # ==========================================
-# KDE初回ログイン設定
+# Plasma Login Manager ダーク設定
 # ==========================================
 
-mkdir -p "$HOME/.config/autostart"
+echo "ログイン画面をダーク設定にしています..."
 
-cat > "$HOME/.config/64pzlinux-first-login.sh" <<'SCRIPT'
+PLM_CONFIG_DIR="/var/lib/plasmalogin/.config/kdedefaults"
+
+sudo install -d \
+    -o plasmalogin \
+    -g plasmalogin \
+    "$PLM_CONFIG_DIR"
+
+sudo -u plasmalogin kwriteconfig6 \
+    --file "$PLM_CONFIG_DIR/kdeglobals" \
+    --group General \
+    --key ColorScheme \
+    BreezeDark
+
+sudo -u plasmalogin kwriteconfig6 \
+    --file "$PLM_CONFIG_DIR/kdeglobals" \
+    --group KDE \
+    --key widgetStyle \
+    Breeze
+
+sudo -u plasmalogin kwriteconfig6 \
+    --file "$PLM_CONFIG_DIR/kdeglobals" \
+    --group Icons \
+    --key Theme \
+    breeze
+
+# ==========================================
+# KDE 初回ログイン設定
+# ==========================================
+
+echo "KDE初回ログイン設定を準備しています..."
+
+CONFIG_DIR="$HOME/.config/64pzlinux"
+AUTOSTART_DIR="$HOME/.config/autostart"
+
+mkdir -p "$CONFIG_DIR" "$AUTOSTART_DIR"
+
+# ------------------------------------------
+# パネルレイアウト
+# ------------------------------------------
+
+cat > "$CONFIG_DIR/panel-layout.js" <<'JAVASCRIPT'
+// 既存パネルを削除
+for (const p of panels()) {
+    p.remove();
+}
+
+// 新しいパネルを作成
+var panel = new Panel;
+
+panel.location = "bottom";
+panel.lengthMode = "fill";
+panel.alignment = "center";
+panel.height = 48;
+panel.hiding = "autohide";
+
+// フローティングを無効化
+if (typeof panel.floating !== "undefined") {
+    panel.floating = false;
+}
+
+// スタートメニュー
+var kickoff = panel.addWidget("org.kde.plasma.kickoff");
+kickoff.currentConfigGroup = ["General"];
+kickoff.writeConfig("favorites", []);
+kickoff.writeConfig("favoritesPortedToKAstats", false);
+kickoff.reloadConfig();
+
+// 左側の伸縮スペーサー
+var spacerLeft = panel.addWidget("org.kde.plasma.panelspacer");
+spacerLeft.currentConfigGroup = ["General"];
+spacerLeft.writeConfig("expanding", "true");
+spacerLeft.reloadConfig();
+
+// タスクマネージャー
+var tasks = panel.addWidget("org.kde.plasma.icontasks");
+tasks.currentConfigGroup = ["General"];
+tasks.writeConfig("launchers", []);
+tasks.reloadConfig();
+
+// 右側の伸縮スペーサー
+var spacerRight = panel.addWidget("org.kde.plasma.panelspacer");
+spacerRight.currentConfigGroup = ["General"];
+spacerRight.writeConfig("expanding", "true");
+spacerRight.reloadConfig();
+
+// システムトレイ
+panel.addWidget("org.kde.plasma.systemtray");
+
+// デジタル時計
+var clock = panel.addWidget("org.kde.plasma.digitalclock");
+clock.currentConfigGroup = ["Appearance"];
+clock.writeConfig("showSeconds", 2);
+clock.reloadConfig();
+
+panel.locked = true;
+
+// デスクトップ背景を黒に設定
+for (const desktop of desktops()) {
+    desktop.wallpaperPlugin = "org.kde.color";
+    desktop.currentConfigGroup = [
+        "Wallpaper",
+        "org.kde.color",
+        "General"
+    ];
+    desktop.writeConfig("Color", "#000000");
+    desktop.reloadConfig();
+}
+JAVASCRIPT
+
+# ------------------------------------------
+# 初回ログイン時の実行スクリプト
+# ------------------------------------------
+
+cat > "$CONFIG_DIR/first-login.sh" <<'SCRIPT'
 #!/usr/bin/env bash
+set -Eeuo pipefail
 
-CONFIG="$HOME/.config"
+CONFIG_DIR="$HOME/.config/64pzlinux"
+AUTOSTART_FILE="$HOME/.config/autostart/64pzlinux-first-login.desktop"
 
-# Breeze Dark
-lookandfeeltool -a org.kde.breezedark.desktop >/dev/null 2>&1 || true
+# Plasma Shellの起動を待つ
+for i in {1..30}; do
+    if qdbus6 org.kde.plasmashell \
+        /PlasmaShell \
+        org.kde.PlasmaShell.evaluateScript \
+        "" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
 
-# KWin: Shake Cursor無効化
-kwriteconfig6 --file "$CONFIG/kwinrc" \
-    --group Plugins --key shakecursorEnabled false
+# パネル・デスクトップ設定を適用
+qdbus6 org.kde.plasmashell \
+    /PlasmaShell \
+    org.kde.PlasmaShell.evaluateScript \
+    "$(cat "$CONFIG_DIR/panel-layout.js")"
 
-# 自動画面ロック無効化
-kwriteconfig6 --file "$CONFIG/kscreenlockerrc" \
-    --group Daemon --key Autolock false
+# Breeze Darkを適用
+plasma-apply-colorscheme BreezeDark
 
-kwriteconfig6 --file "$CONFIG/kscreenlockerrc" \
-    --group Daemon --key Timeout 0
+# Shake Cursorを無効化
+kwriteconfig6 --file "$HOME/.config/kwinrc" \
+    --group Plugins \
+    --key shakecursorEnabled false
 
-# デスクトップ背景を黒に設定
+# 自動画面ロックを無効化
+kwriteconfig6 --file "$HOME/.config/kscreenlockerrc" \
+    --group Daemon \
+    --key Autolock false
+
+kwriteconfig6 --file "$HOME/.config/kscreenlockerrc" \
+    --group Daemon \
+    --key Timeout 0
+
+# アプリケーション情報を再構築
+kbuildsycoca6 --noincremental
+
+# 初回設定完了後は自動実行を解除
+rm -f "$AUTOSTART_FILE"
 SCRIPT
 
-chmod +x "$HOME/.config/64pzlinux-first-login.sh"
+chmod +x "$CONFIG_DIR/first-login.sh"
 
-cat > "$HOME/.config/autostart/64pzlinux-first-login.desktop" <<EOF
+cat > "$AUTOSTART_DIR/64pzlinux-first-login.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=64pzLinux First Login Setup
-Exec=$HOME/.config/64pzlinux-first-login.sh
+Exec=$CONFIG_DIR/first-login.sh
 X-KDE-autostart-phase=2
 EOF
 
