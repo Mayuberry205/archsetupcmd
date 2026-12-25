@@ -1,4 +1,3 @@
-```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -15,7 +14,6 @@ if ! grep -q '^ID=arch$' /etc/os-release; then
     exit 1
 fi
 
-# gitはpacmanで後からインストールするため、ここでは確認しない。
 for cmd in sudo pacman; do
     command -v "$cmd" >/dev/null 2>&1 || {
         echo "必要なコマンドがありません: $cmd"
@@ -23,23 +21,26 @@ for cmd in sudo pacman; do
     }
 done
 
+# sudo authentication
 sudo -v
 
-BUILD_DIR=""
-
+# Keep sudo authentication alive without terminal output.
 (
-    while true; do
-        sudo -n true
-        sleep 45
+    while sleep 45; do
+        sudo -n -v
     done
-) &
+) >/dev/null 2>&1 &
 SUDO_KEEPALIVE_PID=$!
+
+BUILD_DIR=""
 
 cleanup() {
     if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
         rm -rf -- "$BUILD_DIR"
     fi
+
     kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    wait "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
 }
 
 trap cleanup EXIT
@@ -47,6 +48,8 @@ trap cleanup EXIT
 # --------------------------------------------------
 # 1. Install packages.
 # --------------------------------------------------
+
+echo "[1/11] パッケージをインストールしています..."
 
 sudo pacman -Syu --needed --noconfirm \
     git \
@@ -83,9 +86,17 @@ sudo pacman -Syu --needed --noconfirm \
     xdg-user-dirs \
     qt6-tools
 
+# Verify git after installation.
+command -v git >/dev/null 2>&1 || {
+    echo "Gitのインストールに失敗しました。"
+    exit 1
+}
+
 # --------------------------------------------------
 # 2. Japanese locale.
 # --------------------------------------------------
+
+echo "[2/11] 日本語環境を設定しています..."
 
 if ! grep -q '^ja_JP.UTF-8 UTF-8$' /etc/locale.gen; then
     echo 'ja_JP.UTF-8 UTF-8' |
@@ -103,6 +114,8 @@ sudo localectl set-locale LANG=ja_JP.UTF-8
 # 3. Enable services.
 # --------------------------------------------------
 
+echo "[3/11] システムサービスを設定しています..."
+
 sudo systemctl enable NetworkManager.service
 sudo systemctl enable bluetooth.service
 sudo systemctl enable plasmalogin.service
@@ -112,12 +125,16 @@ sudo systemctl set-default graphical.target
 # 4. Configure Flatpak.
 # --------------------------------------------------
 
+echo "[4/11] Flathubを設定しています..."
+
 sudo flatpak remote-add --if-not-exists \
     flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --------------------------------------------------
 # 5. Install yay.
 # --------------------------------------------------
+
+echo "[5/11] yayをインストールしています..."
 
 if ! command -v yay >/dev/null 2>&1; then
     BUILD_DIR="$(mktemp -d)"
@@ -137,6 +154,8 @@ fi
 # --------------------------------------------------
 # 6. Install Helium Browser.
 # --------------------------------------------------
+
+echo "[6/11] Helium Browserをインストールしています..."
 
 yay -S --needed --noconfirm helium-browser-bin
 
@@ -158,11 +177,12 @@ fi
 # 7. Configure Fcitx5 for KDE Wayland.
 # --------------------------------------------------
 
+echo "[7/11] Fcitx5を設定しています..."
+
 FCITX_WAYLAND_DESKTOP="/usr/share/applications/fcitx5-wayland-launcher.desktop"
 
 if [[ ! -f "$FCITX_WAYLAND_DESKTOP" ]]; then
     echo "Fcitx5 Wayland Launcherが見つかりません。"
-    echo "パッケージのdesktopファイルを確認してください。"
     exit 1
 fi
 
@@ -209,23 +229,31 @@ Layout=
 EOF
 
 # --------------------------------------------------
-# 8. Hide unwanted applications from the start menu.
+# 8. Hide unwanted applications.
 # --------------------------------------------------
+
+echo "[8/11] 不要なアプリをメニューから非表示にしています..."
 
 APP_OVERRIDE_DIR="$HOME/.local/share/applications"
 mkdir -p "$APP_OVERRIDE_DIR"
 
-HIDE_PATTERN='^(Name(\[[^]]+\])?=).*(Fcitx5 Migration Wizard|Fcitx5.*移行ウィザード|Hardware Locality|lstopo|Qt Assistant|Qt D-Bus Viewer|Qt Linguist|Qt V4L2 test Utility|Qt V4L2 video capture Utility|Qt Widgets Designer|Vulkan Cube PP|Vulkan Cube|Keyboard Layout Viewer|キーボードレイアウトビューアー|KInfoCenter|システム情報センター|Menu Editor|メニューエディタ|Emoji Selector|絵文字セレクター)'
+# Match both desktop file names and localized application names.
+HIDE_PATTERN='fcitx.*(migration|wizard)|移行ウィザード|lstopo|hardware.locality|qtassistant|assistant.*qt|qdbusviewer|dbus.*viewer|linguist|qv4l2|v4l2|designer|vulkan.*cube|cube.*vulkan|keyboard.*layout.*viewer|キーボードレイアウトビューアー|kinfocenter|system.*information.*center|システム情報センター|kmenuedit|menu.*editor|メニューエディタ|emoji.*selector|絵文字セレクター'
 
 while IFS= read -r -d '' desktop; do
     filename="$(basename "$desktop")"
 
-    if grep -Eiq "$HIDE_PATTERN" "$desktop"; then
+    if [[ "$filename" =~ $HIDE_PATTERN ]] ||
+       grep -Eiq \
+       "^(Name|GenericName|Comment)(\\[[^]]+\\])?=.*($HIDE_PATTERN)" \
+       "$desktop"; then
+
         cat > "$APP_OVERRIDE_DIR/$filename" <<'EOF'
 [Desktop Entry]
 Hidden=true
 EOF
-        echo "メニューから非表示: $filename"
+
+        echo "非表示: $filename"
     fi
 done < <(
     find /usr/share/applications \
@@ -238,17 +266,18 @@ done < <(
 # 9. Create one ChromeOS-style panel.
 # --------------------------------------------------
 
+echo "[9/11] KDEパネル設定を作成しています..."
+
 sudo install -d /usr/local/share/arch-kde-setup
 sudo install -d /usr/local/bin
 
 sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<'EOF'
 
-// Remove all existing panels.
-for (const id of panelIds) {
-    const p = panelById(id);
-    if (p) {
-        p.remove();
-    }
+// Remove existing panels.
+const oldPanels = panels();
+
+for (const p of oldPanels) {
+    p.remove();
 }
 
 // Create one full-width bottom panel.
@@ -258,7 +287,6 @@ panel.location = "bottom";
 panel.lengthMode = "fill";
 panel.alignment = "center";
 panel.height = 48;
-panel.floating = false;
 panel.hiding = "autohide";
 
 // Left: application launcher.
@@ -279,9 +307,10 @@ var spacerRight = panel.addWidget("org.kde.plasma.panelspacer");
 spacerRight.currentConfigGroup = ["General"];
 spacerRight.writeConfig("expanding", "true");
 
-// Right: system tray and clock.
+// Right: system tray.
 panel.addWidget("org.kde.plasma.systemtray");
 
+// Clock with seconds.
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
 clock.currentConfigGroup = ["Appearance"];
 clock.writeConfig("showSeconds", 2);
@@ -320,6 +349,7 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 
+echo "KDEパネル設定に失敗しました。" >&2
 exit 1
 EOF
 
@@ -337,14 +367,14 @@ X-KDE-autostart-phase=2
 EOF
 
 # --------------------------------------------------
-# 11. User directories.
+# 11. User directories and reboot.
 # --------------------------------------------------
+
+echo "[10/11] ユーザーディレクトリを設定しています..."
 
 xdg-user-dirs-update
 
-# --------------------------------------------------
-# 12. Clean temporary files.
-# --------------------------------------------------
+echo "[11/11] セットアップ完了。再起動します..."
 
 if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
     rm -rf -- "$BUILD_DIR"
@@ -352,9 +382,4 @@ fi
 
 BUILD_DIR=""
 
-# --------------------------------------------------
-# 13. Reboot.
-# --------------------------------------------------
-
 sudo reboot
-```
