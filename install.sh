@@ -1,4 +1,4 @@
-
+```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -15,7 +15,8 @@ if ! grep -q '^ID=arch$' /etc/os-release; then
     exit 1
 fi
 
-for cmd in sudo pacman git; do
+# gitはpacmanで後からインストールするため、ここでは確認しない。
+for cmd in sudo pacman; do
     command -v "$cmd" >/dev/null 2>&1 || {
         echo "必要なコマンドがありません: $cmd"
         exit 1
@@ -165,14 +166,11 @@ if [[ ! -f "$FCITX_WAYLAND_DESKTOP" ]]; then
     exit 1
 fi
 
-# Remove previous environment configuration.
 rm -f "$HOME/.config/environment.d/fcitx5.conf"
 rmdir "$HOME/.config/environment.d" 2>/dev/null || true
 
-# Remove previous manual autostart.
 rm -f "$HOME/.config/autostart/fcitx5.desktop"
 
-# Prevent the normal Fcitx autostart entry from starting a second instance.
 mkdir -p "$HOME/.config/autostart"
 
 cat > "$HOME/.config/autostart/org.fcitx.Fcitx5.desktop" <<'EOF'
@@ -182,7 +180,6 @@ Name=Fcitx5
 Hidden=true
 EOF
 
-# Configure KWin's Wayland virtual keyboard.
 kwriteconfig6 --file kwinrc \
     --group Wayland \
     --key VirtualKeyboardEnabled true
@@ -191,7 +188,6 @@ kwriteconfig6 --file kwinrc \
     --group Wayland \
     --key InputMethod "$FCITX_WAYLAND_DESKTOP"
 
-# Configure Mozc profile.
 mkdir -p "$HOME/.config/fcitx5"
 
 cat > "$HOME/.config/fcitx5/profile" <<'EOF'
@@ -213,7 +209,33 @@ Layout=
 EOF
 
 # --------------------------------------------------
-# 8. Create one ChromeOS-style panel.
+# 8. Hide unwanted applications from the start menu.
+# --------------------------------------------------
+
+APP_OVERRIDE_DIR="$HOME/.local/share/applications"
+mkdir -p "$APP_OVERRIDE_DIR"
+
+HIDE_PATTERN='^(Name(\[[^]]+\])?=).*(Fcitx5 Migration Wizard|Fcitx5.*移行ウィザード|Hardware Locality|lstopo|Qt Assistant|Qt D-Bus Viewer|Qt Linguist|Qt V4L2 test Utility|Qt V4L2 video capture Utility|Qt Widgets Designer|Vulkan Cube PP|Vulkan Cube|Keyboard Layout Viewer|キーボードレイアウトビューアー|KInfoCenter|システム情報センター|Menu Editor|メニューエディタ|Emoji Selector|絵文字セレクター)'
+
+while IFS= read -r -d '' desktop; do
+    filename="$(basename "$desktop")"
+
+    if grep -Eiq "$HIDE_PATTERN" "$desktop"; then
+        cat > "$APP_OVERRIDE_DIR/$filename" <<'EOF'
+[Desktop Entry]
+Hidden=true
+EOF
+        echo "メニューから非表示: $filename"
+    fi
+done < <(
+    find /usr/share/applications \
+        -type f \
+        -name '*.desktop' \
+        -print0
+)
+
+# --------------------------------------------------
+# 9. Create one ChromeOS-style panel.
 # --------------------------------------------------
 
 sudo install -d /usr/local/share/arch-kde-setup
@@ -236,6 +258,7 @@ panel.location = "bottom";
 panel.lengthMode = "fill";
 panel.alignment = "center";
 panel.height = 48;
+panel.floating = false;
 panel.hiding = "autohide";
 
 // Left: application launcher.
@@ -258,13 +281,17 @@ spacerRight.writeConfig("expanding", "true");
 
 // Right: system tray and clock.
 panel.addWidget("org.kde.plasma.systemtray");
-panel.addWidget("org.kde.plasma.digitalclock");
+
+var clock = panel.addWidget("org.kde.plasma.digitalclock");
+clock.currentConfigGroup = ["Appearance"];
+clock.writeConfig("showSeconds", 2);
+clock.reloadConfig();
 
 panel.locked = true;
 EOF
 
 # --------------------------------------------------
-# 9. First-login configuration.
+# 10. First-login configuration.
 # --------------------------------------------------
 
 sudo tee /usr/local/bin/arch-kde-first-login >/dev/null <<'EOF'
@@ -298,7 +325,6 @@ EOF
 
 sudo chmod 755 /usr/local/bin/arch-kde-first-login
 
-# Re-run layout configuration on next login.
 rm -f "$HOME/.config/arch-kde-setup-done"
 
 cat > "$HOME/.config/autostart/arch-kde-first-login.desktop" <<'EOF'
@@ -311,13 +337,13 @@ X-KDE-autostart-phase=2
 EOF
 
 # --------------------------------------------------
-# 10. User directories.
+# 11. User directories.
 # --------------------------------------------------
 
 xdg-user-dirs-update
 
 # --------------------------------------------------
-# 11. Clean temporary files.
+# 12. Clean temporary files.
 # --------------------------------------------------
 
 if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
@@ -327,7 +353,8 @@ fi
 BUILD_DIR=""
 
 # --------------------------------------------------
-# 12. Reboot.
+# 13. Reboot.
 # --------------------------------------------------
 
 sudo reboot
+```
