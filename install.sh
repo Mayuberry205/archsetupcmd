@@ -2,8 +2,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Arch Linux KDE Plasma setup
-# Run as a normal user, not root.
+# Arch Linux minimal KDE Plasma setup
+# Run as a normal user. Do not run as root.
 
 if [[ $EUID -eq 0 ]]; then
     echo "通常ユーザーで実行してください。"
@@ -16,38 +16,43 @@ if ! grep -q '^ID=arch$' /etc/os-release; then
 fi
 
 for cmd in sudo pacman git; do
-    command -v "$cmd" >/dev/null || {
+    command -v "$cmd" >/dev/null 2>&1 || {
         echo "必要なコマンドがありません: $cmd"
         exit 1
     }
 done
 
+# Obtain sudo authentication once.
 sudo -v
 
-BUILD_DIR=""
-
+# Keep sudo authentication alive.
 (
     while true; do
         sudo -n true
-        sleep 50
+        sleep 45
     done
 ) &
 SUDO_KEEPALIVE_PID=$!
+
+BUILD_DIR=""
 
 cleanup() {
     if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
         rm -rf -- "$BUILD_DIR"
     fi
 
-    if [[ -n "${SUDO_KEEPALIVE_PID:-}" ]]; then
-        kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
-    fi
+    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
 }
 
 trap cleanup EXIT
 
-# Update system and install packages.
+# --------------------------------------------------
+# 1. Install basic packages and KDE Plasma.
+# --------------------------------------------------
+
 sudo pacman -Syu --needed --noconfirm \
+    git \
+    base-devel \
     plasma-desktop \
     plasma-workspace \
     plasma-integration \
@@ -78,13 +83,15 @@ sudo pacman -Syu --needed --noconfirm \
     noto-fonts-cjk \
     noto-fonts-emoji \
     xdg-user-dirs \
-    qt6-tools \
-    git \
-    base-devel
+    qt6-tools
 
-# Japanese locale.
+# --------------------------------------------------
+# 2. Japanese locale.
+# --------------------------------------------------
+
 if ! grep -q '^ja_JP.UTF-8 UTF-8$' /etc/locale.gen; then
-    echo 'ja_JP.UTF-8 UTF-8' | sudo tee -a /etc/locale.gen >/dev/null
+    echo 'ja_JP.UTF-8 UTF-8' |
+        sudo tee -a /etc/locale.gen >/dev/null
 fi
 
 sudo sed -i \
@@ -94,37 +101,56 @@ sudo sed -i \
 sudo locale-gen
 sudo localectl set-locale LANG=ja_JP.UTF-8
 
-# Enable system services.
+# --------------------------------------------------
+# 3. Enable system services.
+# --------------------------------------------------
+
 sudo systemctl enable NetworkManager.service
 sudo systemctl enable bluetooth.service
 sudo systemctl enable plasmalogin.service
 sudo systemctl set-default graphical.target
 
-# Register Flathub system-wide.
+# --------------------------------------------------
+# 4. Configure Flatpak and Flathub.
+# --------------------------------------------------
+
 sudo flatpak remote-add --if-not-exists \
     flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-# Build and install Helium Browser from AUR.
+# --------------------------------------------------
+# 5. Build and install yay.
+# --------------------------------------------------
+
 BUILD_DIR="$(mktemp -d)"
 
-git clone https://aur.archlinux.org/helium-browser-bin.git \
-    "$BUILD_DIR/helium-browser-bin"
+git clone https://aur.archlinux.org/yay.git \
+    "$BUILD_DIR/yay"
 
 (
-    cd "$BUILD_DIR/helium-browser-bin"
-    makepkg --syncdeps --install --noconfirm
+    cd "$BUILD_DIR/yay"
+    makepkg -si --noconfirm
 )
 
-# Configure Fcitx5 environment.
-mkdir -p "$HOME/.config/environment.d"
+# --------------------------------------------------
+# 6. Install Helium Browser from AUR.
+# --------------------------------------------------
 
-cat > "$HOME/.config/environment.d/fcitx5.conf" <<'EOF'
+yay -S --needed --noconfirm helium-browser-bin
+
+# --------------------------------------------------
+# 7. Configure Fcitx5 environment.
+# --------------------------------------------------
+
+sudo tee /etc/environment.d/fcitx5.conf >/dev/null <<'EOF'
 GTK_IM_MODULE=fcitx
 QT_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
 EOF
 
-# Configure Fcitx5 and Mozc.
+# --------------------------------------------------
+# 8. Configure Fcitx5 and Mozc.
+# --------------------------------------------------
+
 mkdir -p "$HOME/.config/fcitx5"
 
 cat > "$HOME/.config/fcitx5/profile" <<'EOF'
@@ -145,7 +171,6 @@ Layout=
 0=Default
 EOF
 
-# Start Fcitx5 automatically.
 mkdir -p "$HOME/.config/autostart"
 
 cat > "$HOME/.config/autostart/fcitx5.desktop" <<'EOF'
@@ -157,16 +182,23 @@ Terminal=false
 X-KDE-autostart-phase=1
 EOF
 
-# Create Plasma panel layout script.
+# --------------------------------------------------
+# 9. Create Plasma panel layout script.
+# --------------------------------------------------
+
 sudo install -d /usr/local/share/arch-kde-setup
 sudo install -d /usr/local/bin
 
 sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<'EOF'
-for (const p of panels()) {
-    p.remove();
+// Remove existing panels.
+for (const id of panelIds) {
+    const p = panelById(id);
+    if (p) {
+        p.remove();
+    }
 }
 
-// Left: application launcher.
+// Left panel: application launcher.
 var left = new Panel;
 left.location = "bottom";
 left.lengthMode = "fit";
@@ -175,7 +207,7 @@ left.height = 48;
 left.addWidget("org.kde.plasma.kickoff");
 left.locked = true;
 
-// Center: pinned applications.
+// Center panel: pinned applications.
 var center = new Panel;
 center.location = "bottom";
 center.lengthMode = "fit";
@@ -183,6 +215,7 @@ center.alignment = "center";
 center.height = 48;
 
 var tasks = center.addWidget("org.kde.plasma.icontasks");
+
 tasks.writeConfig(
     "launchers",
     [
@@ -194,7 +227,7 @@ tasks.writeConfig(
 
 center.locked = true;
 
-// Right: system tray and clock.
+// Right panel: system tray and clock.
 var right = new Panel;
 right.location = "bottom";
 right.lengthMode = "fit";
@@ -205,7 +238,10 @@ right.addWidget("org.kde.plasma.digitalclock");
 right.locked = true;
 EOF
 
-# First-login configuration.
+# --------------------------------------------------
+# 10. Create first-login configuration command.
+# --------------------------------------------------
+
 sudo tee /usr/local/bin/arch-kde-first-login >/dev/null <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -223,7 +259,7 @@ for _ in $(seq 1 60); do
         mkdir -p "$(dirname "$MARKER")"
         touch "$MARKER"
 
-        plasma-apply-colorscheme BreezeDark || true
+        plasma-apply-colorscheme BreezeDark
 
         rm -f "$HOME/.config/autostart/arch-kde-first-login.desktop"
         exit 0
@@ -246,12 +282,21 @@ Terminal=false
 X-KDE-autostart-phase=2
 EOF
 
-# Create user directories.
+# --------------------------------------------------
+# 11. Create user directories.
+# --------------------------------------------------
+
 xdg-user-dirs-update
 
-# Remove temporary build files.
+# --------------------------------------------------
+# 12. Remove temporary build files.
+# --------------------------------------------------
+
 rm -rf -- "$BUILD_DIR"
 BUILD_DIR=""
 
-# Reboot.
+# --------------------------------------------------
+# 13. Reboot.
+# --------------------------------------------------
+
 sudo reboot
