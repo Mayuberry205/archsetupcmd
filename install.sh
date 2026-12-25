@@ -2,8 +2,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Arch Linux KDE Plasma setup
-# Run as a normal user, not root.
+# 64pzLinux - Arch KDE Setup
+# Run as a normal user.
 
 if [[ $EUID -eq 0 ]]; then
     echo "通常ユーザーで実行してください。"
@@ -38,14 +38,13 @@ cleanup() {
     if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
         rm -rf -- "$BUILD_DIR"
     fi
-
     kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
 }
 
 trap cleanup EXIT
 
 # --------------------------------------------------
-# 1. Update system and install packages.
+# 1. Install packages.
 # --------------------------------------------------
 
 sudo pacman -Syu --needed --noconfirm \
@@ -109,14 +108,14 @@ sudo systemctl enable plasmalogin.service
 sudo systemctl set-default graphical.target
 
 # --------------------------------------------------
-# 4. Configure Flatpak and Flathub.
+# 4. Configure Flatpak.
 # --------------------------------------------------
 
 sudo flatpak remote-add --if-not-exists \
     flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --------------------------------------------------
-# 5. Install yay if it is not installed.
+# 5. Install yay.
 # --------------------------------------------------
 
 if ! command -v yay >/dev/null 2>&1; then
@@ -140,7 +139,6 @@ fi
 
 yay -S --needed --noconfirm helium-browser-bin
 
-# Find the installed Helium desktop entry.
 HELIUM_DESKTOP="$(
     find /usr/share/applications \
         -maxdepth 1 \
@@ -156,21 +154,44 @@ if [[ -z "$HELIUM_DESKTOP" ]]; then
 fi
 
 # --------------------------------------------------
-# 7. Configure Fcitx5 environment.
+# 7. Configure Fcitx5 for KDE Wayland.
 # --------------------------------------------------
 
-mkdir -p "$HOME/.config/environment.d"
+FCITX_WAYLAND_DESKTOP="/usr/share/applications/fcitx5-wayland-launcher.desktop"
 
-cat > "$HOME/.config/environment.d/fcitx5.conf" <<'EOF'
-GTK_IM_MODULE=fcitx
-QT_IM_MODULE=fcitx
-XMODIFIERS=@im=fcitx
+if [[ ! -f "$FCITX_WAYLAND_DESKTOP" ]]; then
+    echo "Fcitx5 Wayland Launcherが見つかりません。"
+    echo "パッケージのdesktopファイルを確認してください。"
+    exit 1
+fi
+
+# Remove previous environment configuration.
+rm -f "$HOME/.config/environment.d/fcitx5.conf"
+rmdir "$HOME/.config/environment.d" 2>/dev/null || true
+
+# Remove previous manual autostart.
+rm -f "$HOME/.config/autostart/fcitx5.desktop"
+
+# Prevent the normal Fcitx autostart entry from starting a second instance.
+mkdir -p "$HOME/.config/autostart"
+
+cat > "$HOME/.config/autostart/org.fcitx.Fcitx5.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Fcitx5
+Hidden=true
 EOF
 
-# --------------------------------------------------
-# 8. Configure Fcitx5 and Mozc.
-# --------------------------------------------------
+# Configure KWin's Wayland virtual keyboard.
+kwriteconfig6 --file kwinrc \
+    --group Wayland \
+    --key VirtualKeyboardEnabled true
 
+kwriteconfig6 --file kwinrc \
+    --group Wayland \
+    --key InputMethod "$FCITX_WAYLAND_DESKTOP"
+
+# Configure Mozc profile.
 mkdir -p "$HOME/.config/fcitx5"
 
 cat > "$HOME/.config/fcitx5/profile" <<'EOF'
@@ -191,26 +212,16 @@ Layout=
 0=Default
 EOF
 
-mkdir -p "$HOME/.config/autostart"
-
-cat > "$HOME/.config/autostart/fcitx5.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Fcitx5
-Exec=fcitx5 -d
-Terminal=false
-X-KDE-autostart-phase=1
-EOF
-
 # --------------------------------------------------
-# 9. Create Plasma panel layout.
+# 8. Create one ChromeOS-style panel.
 # --------------------------------------------------
 
 sudo install -d /usr/local/share/arch-kde-setup
 sudo install -d /usr/local/bin
 
-sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<EOF
-// Remove existing panels.
+sudo tee /usr/local/share/arch-kde-setup/panel-layout.js >/dev/null <<'EOF'
+
+// Remove all existing panels.
 for (const id of panelIds) {
     const p = panelById(id);
     if (p) {
@@ -218,48 +229,42 @@ for (const id of panelIds) {
     }
 }
 
+// Create one full-width bottom panel.
+var panel = new Panel;
+
+panel.location = "bottom";
+panel.lengthMode = "fill";
+panel.alignment = "center";
+panel.height = 48;
+panel.hiding = "autohide";
+
 // Left: application launcher.
-var left = new Panel;
-left.location = "bottom";
-left.lengthMode = "fit";
-left.alignment = "left";
-left.height = 48;
-left.addWidget("org.kde.plasma.kickoff");
-left.locked = true;
+var kickoff = panel.addWidget("org.kde.plasma.kickoff");
+kickoff.writeConfig("favorites", "");
 
-// Center: pinned applications.
-var center = new Panel;
-center.location = "bottom";
-center.lengthMode = "fit";
-center.alignment = "center";
-center.height = 48;
+// Left spacer.
+var spacerLeft = panel.addWidget("org.kde.plasma.panelspacer");
+spacerLeft.currentConfigGroup = ["General"];
+spacerLeft.writeConfig("expanding", "true");
 
-var tasks = center.addWidget("org.kde.plasma.icontasks");
+// Center: running applications only.
+var tasks = panel.addWidget("org.kde.plasma.icontasks");
+tasks.writeConfig("launchers", "");
 
-tasks.writeConfig(
-    "launchers",
-    [
-        "applications:org.kde.dolphin.desktop",
-        "applications:org.kde.konsole.desktop",
-        "applications:${HELIUM_DESKTOP}"
-    ].join(";")
-);
-
-center.locked = true;
+// Right spacer.
+var spacerRight = panel.addWidget("org.kde.plasma.panelspacer");
+spacerRight.currentConfigGroup = ["General"];
+spacerRight.writeConfig("expanding", "true");
 
 // Right: system tray and clock.
-var right = new Panel;
-right.location = "bottom";
-right.lengthMode = "fit";
-right.alignment = "right";
-right.height = 48;
-right.addWidget("org.kde.plasma.systemtray");
-right.addWidget("org.kde.plasma.digitalclock");
-right.locked = true;
+panel.addWidget("org.kde.plasma.systemtray");
+panel.addWidget("org.kde.plasma.digitalclock");
+
+panel.locked = true;
 EOF
 
 # --------------------------------------------------
-# 10. First-login configuration.
+# 9. First-login configuration.
 # --------------------------------------------------
 
 sudo tee /usr/local/bin/arch-kde-first-login >/dev/null <<'EOF'
@@ -276,10 +281,10 @@ for _ in $(seq 1 60); do
         org.kde.PlasmaShell.evaluateScript \
         "$(cat "$SCRIPT")" >/dev/null 2>&1; then
 
+        plasma-apply-colorscheme BreezeDark
+
         mkdir -p "$(dirname "$MARKER")"
         touch "$MARKER"
-
-        plasma-apply-colorscheme BreezeDark
 
         rm -f "$HOME/.config/autostart/arch-kde-first-login.desktop"
         exit 0
@@ -293,6 +298,9 @@ EOF
 
 sudo chmod 755 /usr/local/bin/arch-kde-first-login
 
+# Re-run layout configuration on next login.
+rm -f "$HOME/.config/arch-kde-setup-done"
+
 cat > "$HOME/.config/autostart/arch-kde-first-login.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -303,13 +311,13 @@ X-KDE-autostart-phase=2
 EOF
 
 # --------------------------------------------------
-# 11. Create user directories.
+# 10. User directories.
 # --------------------------------------------------
 
 xdg-user-dirs-update
 
 # --------------------------------------------------
-# 12. Remove temporary files.
+# 11. Clean temporary files.
 # --------------------------------------------------
 
 if [[ -n "$BUILD_DIR" && -d "$BUILD_DIR" ]]; then
@@ -319,7 +327,7 @@ fi
 BUILD_DIR=""
 
 # --------------------------------------------------
-# 13. Reboot.
+# 12. Reboot.
 # --------------------------------------------------
 
 sudo reboot
