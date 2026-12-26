@@ -97,31 +97,43 @@ cat > "$HOME/.config/autostart/org.fcitx.Fcitx5.desktop" <<'EOF'
 [Desktop Entry]
 Hidden=true
 EOF
-PLM_CONFIG_DIR="/var/lib/plasmalogin/.config/kdedefaults"
-sudo install -d \
-    -o plasmalogin \
-    -g plasmalogin \
-    "$PLM_CONFIG_DIR"
-sudo -u plasmalogin kwriteconfig6 \
-    --file "$PLM_CONFIG_DIR/kdeglobals" \
-    --group General \
-    --key ColorScheme \
-    BreezeDark
-sudo -u plasmalogin kwriteconfig6 \
-    --file "$PLM_CONFIG_DIR/kdeglobals" \
-    --group KDE \
-    --key widgetStyle \
-    Breeze
-sudo -u plasmalogin kwriteconfig6 \
-    --file "$PLM_CONFIG_DIR/kdeglobals" \
-    --group Icons \
-    --key Theme \
-    breeze
-if ! sudo grep -q '^ColorScheme=BreezeDark$' \
-    "$PLM_CONFIG_DIR/kdeglobals"; then
-    echo "PLMのダークモード設定に失敗しました。"
-    exit 1
-fi
+PLM_CONFIG_DIR="/var/lib/plasmalogin/.config"
+PLM_DEFAULTS_DIR="$PLM_CONFIG_DIR/kdedefaults"
+sudo install -d -o plasmalogin -g plasmalogin \
+    "$PLM_CONFIG_DIR" \
+    "$PLM_DEFAULTS_DIR"
+for config_file in \
+    "$PLM_CONFIG_DIR/kdeglobals" \
+    "$PLM_DEFAULTS_DIR/kdeglobals"
+do
+    sudo -u plasmalogin kwriteconfig6 \
+        --file "$config_file" \
+        --group General \
+        --key ColorScheme \
+        BreezeDark
+
+    sudo -u plasmalogin kwriteconfig6 \
+        --file "$config_file" \
+        --group KDE \
+        --key widgetStyle \
+        Breeze
+
+    sudo -u plasmalogin kwriteconfig6 \
+        --file "$config_file" \
+        --group Icons \
+        --key Theme \
+        breeze
+    sudo chown plasmalogin:plasmalogin "$config_file"
+done
+for config_file in \
+    "$PLM_CONFIG_DIR/kdeglobals" \
+    "$PLM_DEFAULTS_DIR/kdeglobals"
+do
+    if ! sudo grep -q '^ColorScheme=BreezeDark$' "$config_file"; then
+        echo "PLMのダークモード設定に失敗しました: $config_file"
+        exit 1
+    fi
+done
 echo "KDE初回ログイン設定を準備しています..."
 CONFIG_DIR="$HOME/.config/64pzlinux"
 AUTOSTART_DIR="$HOME/.config/autostart"
