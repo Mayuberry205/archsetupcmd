@@ -1,10 +1,6 @@
 #!/usr/bin/bash
 set -Eeuo pipefail
 
-# ============================================================
-# 64pzLinux - Arch Linux Post Install
-# ============================================================
-
 if [[ $EUID -eq 0 ]]; then
     echo "rootではなく通常ユーザーで実行してください。"
     exit 1
@@ -42,10 +38,6 @@ cleanup() {
 
 trap cleanup EXIT
 
-# ============================================================
-# 1. パッケージインストール
-# ============================================================
-
 sudo pacman -Syu --needed --noconfirm \
     git \
     base-devel \
@@ -60,6 +52,7 @@ sudo pacman -Syu --needed --noconfirm \
     dolphin \
     konsole \
     kinfocenter \
+    kscreen \
     systemsettings \
     networkmanager \
     bluez \
@@ -81,25 +74,13 @@ sudo pacman -Syu --needed --noconfirm \
     xdg-user-dirs \
     qt6-tools
 
-# ============================================================
-# 2. サービス設定
-# ============================================================
-
 sudo systemctl enable NetworkManager.service
 sudo systemctl enable bluetooth.service
 sudo systemctl enable plasmalogin.service
 sudo systemctl set-default graphical.target
 
-# ============================================================
-# 3. Flatpak
-# ============================================================
-
 sudo flatpak remote-add --if-not-exists flathub \
     https://flathub.org/repo/flathub.flatpakrepo
-
-# ============================================================
-# 4. yay
-# ============================================================
 
 YAY_BUILD_DIR="$(mktemp -d)"
 
@@ -115,15 +96,7 @@ command -v yay >/dev/null 2>&1 || {
     exit 1
 }
 
-# ============================================================
-# 5. Helium Browser
-# ============================================================
-
 yay -S --needed --noconfirm helium-browser-bin
-
-# ============================================================
-# 6. アプリケーションメニュー整理
-# ============================================================
 
 mkdir -p "$HOME/.local/share/applications"
 
@@ -173,10 +146,6 @@ done < <(
 
 kbuildsycoca6 --noincremental
 
-# ============================================================
-# 7. Fcitx5
-# ============================================================
-
 mkdir -p "$HOME/.config"
 
 kwriteconfig6 \
@@ -191,10 +160,6 @@ cat > "$HOME/.config/autostart/org.fcitx.Fcitx5.desktop" <<'EOF'
 [Desktop Entry]
 Hidden=true
 EOF
-
-# ============================================================
-# 8. Plasma Login Manager ダークモード
-# ============================================================
 
 PLM_CONFIG_DIR="/var/lib/plasmalogin/.config"
 PLM_DEFAULTS_DIR="$PLM_CONFIG_DIR/kdedefaults"
@@ -240,12 +205,6 @@ do
     fi
 done
 
-echo "PLMのダークモード設定完了"
-
-# ============================================================
-# 9. Plasma Login Manager 背景
-# ============================================================
-
 sudo install -d /etc/plasmalogin.conf.d
 
 sudo tee /etc/plasmalogin.conf.d/64pzlinux.conf > /dev/null <<'EOF'
@@ -256,29 +215,17 @@ WallpaperPluginId=org.kde.color
 Color=#000000
 EOF
 
-echo "PLMの背景を黒に設定しました。"
-
-# ============================================================
-# 10. 初回ログイン設定ファイル
-# ============================================================
-
 CONFIG_DIR="$HOME/.config/64pzlinux"
 AUTOSTART_DIR="$HOME/.config/autostart"
 
 mkdir -p "$CONFIG_DIR" "$AUTOSTART_DIR"
 
-# ============================================================
-# 11. パネルレイアウト
-# ============================================================
-
 cat > "$CONFIG_DIR/panel-layout.js" <<'JAVASCRIPT'
 
-// 既存パネルを削除
 for (const p of panels()) {
     p.remove();
 }
 
-// 新しいパネルを作成
 var panel = new Panel;
 
 panel.location = "bottom";
@@ -291,7 +238,6 @@ if (typeof panel.floating !== "undefined") {
     panel.floating = false;
 }
 
-// 左側: Kickoff
 var kickoff = panel.addWidget("org.kde.plasma.kickoff");
 
 kickoff.currentConfigGroup = ["General"];
@@ -299,43 +245,33 @@ kickoff.writeConfig("favorites", []);
 kickoff.writeConfig("favoritesPortedToKAstats", false);
 kickoff.reloadConfig();
 
-// 中央配置用スペーサー
 var spacerLeft = panel.addWidget("org.kde.plasma.panelspacer");
 
 spacerLeft.currentConfigGroup = ["General"];
 spacerLeft.writeConfig("expanding", "true");
 spacerLeft.reloadConfig();
 
-// 中央: タスクマネージャー
 var tasks = panel.addWidget("org.kde.plasma.icontasks");
 
 tasks.currentConfigGroup = ["General"];
 tasks.writeConfig("launchers", []);
 tasks.reloadConfig();
 
-// 右側配置用スペーサー
 var spacerRight = panel.addWidget("org.kde.plasma.panelspacer");
 
 spacerRight.currentConfigGroup = ["General"];
 spacerRight.writeConfig("expanding", "true");
 spacerRight.reloadConfig();
 
-// 右側: システムトレイ
 panel.addWidget("org.kde.plasma.systemtray");
 
-// 右側: 時計
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
 
 clock.currentConfigGroup = ["Appearance"];
 clock.writeConfig("showSeconds", 2);
 clock.reloadConfig();
 
-// パネルをロック
 panel.locked = true;
-
-// ============================================================
-// デスクトップ背景
-// ============================================================
 
 for (const desktop of desktops()) {
 
@@ -353,10 +289,6 @@ for (const desktop of desktops()) {
 
 JAVASCRIPT
 
-# ============================================================
-# 12. 初回ログインスクリプト
-# ============================================================
-
 cat > "$CONFIG_DIR/first-login.sh" <<'SCRIPT'
 #!/usr/bin/bash
 
@@ -365,9 +297,6 @@ set -Eeuo pipefail
 CONFIG_DIR="$HOME/.config/64pzlinux"
 AUTOSTART_FILE="$HOME/.config/autostart/64pzlinux-first-login.desktop"
 
-echo "64pzLinux 初回ログイン設定を開始します..."
-
-# Plasma Shellの起動を待つ
 PLASMA_READY=false
 
 for i in {1..60}; do
@@ -388,24 +317,12 @@ if [[ "$PLASMA_READY" != true ]]; then
     exit 1
 fi
 
-# ============================================================
-# ダークモード
-# ============================================================
-
 plasma-apply-colorscheme BreezeDark
-
-# ============================================================
-# パネルとデスクトップ背景
-# ============================================================
 
 qdbus6 org.kde.plasmashell \
     /PlasmaShell \
     org.kde.PlasmaShell.evaluateScript \
     "$(cat "$CONFIG_DIR/panel-layout.js")"
-
-# ============================================================
-# その他の設定
-# ============================================================
 
 kwriteconfig6 \
     --file "$HOME/.config/kwinrc" \
@@ -427,17 +344,11 @@ kwriteconfig6 \
 
 kbuildsycoca6 --noincremental
 
-# 初回ログイン設定を削除
 rm -f "$AUTOSTART_FILE"
 
-echo "64pzLinux 初回ログイン設定が完了しました。"
 SCRIPT
 
 chmod +x "$CONFIG_DIR/first-login.sh"
-
-# ============================================================
-# 13. 初回ログイン自動実行
-# ============================================================
 
 cat > "$AUTOSTART_DIR/64pzlinux-first-login.desktop" <<EOF
 [Desktop Entry]
@@ -447,20 +358,6 @@ Exec=/usr/bin/bash "$CONFIG_DIR/first-login.sh"
 X-KDE-autostart-phase=2
 EOF
 
-# ============================================================
-# 14. ユーザーディレクトリ
-# ============================================================
-
 xdg-user-dirs-update
-
-# ============================================================
-# 15. 完了
-# ============================================================
-
-echo ""
-echo "======================================"
-echo "64pzLinux のセットアップが完了しました。"
-echo "再起動します。"
-echo "======================================"
 
 sudo reboot
